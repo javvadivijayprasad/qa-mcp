@@ -233,6 +233,7 @@ describe("arguments passed to the CLIs", () => {
       page: "LoginPage",
       repo: "pw",
       dry_run: true,
+      spec_name: "login-bdd",
       snapshot_file: "snap.json",
       storage_state: "state.json",
       force: true,
@@ -248,6 +249,8 @@ describe("arguments passed to the CLIs", () => {
       "--repo",
       path.join(root, "pw"),
       "--dry-run",
+      "--spec-name",
+      "login-bdd",
       "--snapshot-file",
       path.join(root, "snap.json"),
       "--storage-state",
@@ -323,6 +326,8 @@ describe("arguments passed to the CLIs", () => {
     ["a url that looks like an option", { url: "--llm" }],
     ["a non-web url", { url: "file:///etc/passwd" }],
     ["a page name that looks like an option", { page: "--force" }],
+    ["a spec name that looks like an option", { spec_name: "--force" }],
+    ["a spec name that is a path", { spec_name: "../../outside" }],
   ])("bdd2pw_scaffold refuses %s", async (_label, override) => {
     const result = await call(await connect(), "bdd2pw_scaffold", {
       feature: "login.feature",
@@ -390,6 +395,68 @@ describe("result text", () => {
     expect(result.text.trimEnd().split("\n").at(-1)).toMatch(
       /^Next: sel2pw_convert again/,
     );
+  });
+
+  it("a sel2pw dry run lists the local log only when that call changed it", async () => {
+    const client = await connect();
+    const log = path.join(root, ".sel2pw", "telemetry.db");
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, "old");
+    const args = { input_dir: "selenium", output_dir: "pw-dry", dry_run: true };
+
+    const untouched = await call(client, "sel2pw_convert", args);
+    expect(untouched.text).toContain("Files written: none");
+
+    onRun = () => fs.writeFileSync(log, "newer content");
+    const touched = await call(client, "sel2pw_convert", args);
+    expect(touched.text).toContain(`- ${log}`);
+    fs.rmSync(path.dirname(log), { recursive: true, force: true });
+  });
+
+  it("a bdd2pw dry run lists exactly the files that changed on disk", async () => {
+    const client = await connect();
+    const repo = path.join(root, "bdd-dry");
+    fs.mkdirSync(path.join(repo, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "tests", "login.spec.ts"), "// existing\n");
+    onRun = () => {
+      fs.writeFileSync(path.join(repo, "BDD_REVIEW.md"), "# Review\n");
+      fs.writeFileSync(path.join(repo, "tsconfig.json"), "{}\n");
+    };
+    const result = await call(client, "bdd2pw_scaffold", {
+      feature: "login.feature",
+      url: "https://example.com",
+      page: "LoginPage",
+      repo: "bdd-dry",
+      dry_run: true,
+    });
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(`- ${path.join(repo, "BDD_REVIEW.md")}`);
+    expect(result.text).toContain(`- ${path.join(repo, "tsconfig.json")}`);
+    expect(result.text).not.toContain(`- ${path.join(repo, "tests", "login.spec.ts")}`);
+    expect(result.text).toContain("No tests or page objects were written yet.");
+  });
+
+  it("reports a declined overwrite as an error although bdd2pw exits with code 0", async () => {
+    const client = await connect();
+    nextResult = {
+      code: 0,
+      stdout:
+        "[bdd2pw] Refused to overwrite tests\\login.spec.ts: spec file already exists. " +
+        "Pass --force to override.",
+      stderr: "",
+      timedOut: false,
+    };
+    const result = await call(client, "bdd2pw_scaffold", {
+      feature: "login.feature",
+      url: "https://example.com",
+      page: "LoginPage",
+      repo: "pw",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/^bdd2pw scaffold did not do the work/);
+    expect(result.text).toContain("spec_name");
+    expect(result.text).toContain("Do not choose force yourself.");
+    expect(result.text).not.toMatch(/Next: synthdata_generate/);
   });
 
   it("synthdata_generate lists each output it was asked for", async () => {

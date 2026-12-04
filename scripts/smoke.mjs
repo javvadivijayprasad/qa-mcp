@@ -72,7 +72,13 @@ try {
 
     const dry = await call("sel2pw_convert", { input_dir: "selenium", output_dir: "playwright", dry_run: true });
     check("sel2pw_convert dry run converts nothing", !dry.isError && !fs.existsSync(path.join(work, "playwright")), dry.text);
-    check("the dry run names the local log sel2pw wrote", /\.sel2pw[\\/]telemetry\.db/.test(dry.text), dry.text);
+    // sel2pw before 2.2.0 wrote .sel2pw/telemetry.db on a dry run; the result must match the disk either way.
+    const logOnDisk = fs.existsSync(path.join(work, ".sel2pw", "telemetry.db"));
+    check(
+      "the dry run result matches what is on disk",
+      logOnDisk ? /\.sel2pw[\\/]telemetry\.db/.test(dry.text) : /Files written: none/.test(dry.text),
+      dry.text,
+    );
 
     const convert = await call("sel2pw_convert", { input_dir: "selenium", output_dir: "playwright" });
     check("sel2pw_convert succeeds", !convert.isError, convert.text);
@@ -200,6 +206,31 @@ try {
     if (!scaffold.isError) {
       console.log(scaffold.text);
       const bdd = path.join(work, "bdd");
+
+      const specs = () =>
+        Object.fromEntries(
+          fs.readdirSync(path.join(bdd, "tests")).map((n) => [n, fs.readFileSync(path.join(bdd, "tests", n), "utf8")]),
+        );
+      const firstSpecs = specs();
+      const again = await call("bdd2pw_scaffold", { feature: "login.feature", url, page: "LoginPage", repo: "bdd" });
+      check(
+        "a second scaffold over the same spec is reported as an error and changes no spec",
+        again.isError && JSON.stringify(specs()) === JSON.stringify(firstSpecs),
+        again.text,
+      );
+      const beside = await call("bdd2pw_scaffold", {
+        feature: "login.feature",
+        url,
+        page: "LoginPage",
+        repo: "bdd",
+        spec_name: "login-second",
+      });
+      check(
+        "spec_name writes a second spec beside the first",
+        !beside.isError && fs.existsSync(path.join(bdd, "tests", "login-second.spec.ts")),
+        beside.text,
+      );
+
       try {
         execFileSync("npm", ["install", "--no-audit", "--no-fund"], { cwd: bdd, stdio: "inherit", shell: true });
         execFileSync("npx", ["tsc", "--noEmit"], { cwd: bdd, stdio: "inherit", shell: true });

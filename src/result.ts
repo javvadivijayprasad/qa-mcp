@@ -11,6 +11,11 @@ export interface ResultParts {
   written?: string[];
   /** Plain advice shown when the CLI failed, e.g. how to install a missing browser. */
   failureHint?: string;
+  /**
+   * Set when the CLI exited with code 0 but did not do the work, e.g. it declined to
+   * overwrite a file. The result is then reported as an error with this as its reason.
+   */
+  problem?: string;
   /** The sensible next tool when the call succeeded. */
   next: string;
 }
@@ -21,10 +26,12 @@ export interface ResultParts {
  */
 export function formatResult(parts: ResultParts): CallToolResult {
   const { ran, cli } = parts;
-  const ok = cli.code === 0 && !cli.timedOut;
+  const ok = cli.code === 0 && !cli.timedOut && !parts.problem;
   const lines: string[] = [];
 
   if (ok) lines.push(`${ran} finished.`);
+  else if (parts.problem && cli.code === 0 && !cli.timedOut)
+    lines.push(`${ran} did not do the work: ${parts.problem}`);
   else if (cli.timedOut)
     lines.push(`${ran} was stopped because it ran past its time limit.`);
   else lines.push(`${ran} failed with exit code ${cli.code ?? "unknown"}.`);

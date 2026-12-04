@@ -3,6 +3,7 @@ import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { formatResult } from "../result";
+import { changedSince, stampFiles } from "./changes";
 import { guarded, TIMEOUTS, type ToolContext } from "./context";
 
 interface ConversionStats {
@@ -144,15 +145,17 @@ export function registerSel2pwTools(server: McpServer, ctx: ToolContext): void {
         if (pom_style) args.push("--pom-style", pom_style);
         if (validate) args.push("--validate");
 
+        // sel2pw keeps a local log of conversion problems in its working folder.
+        // Versions before 2.2.0 also wrote it on a dry run. It is listed whenever this
+        // call changed it, so the result never claims less than was written.
+        const localLog = path.join(guard.cwd, ".sel2pw", "telemetry.db");
+        const logBefore = stampFiles(localLog);
+
         const cli = await ctx.run("sel2pw", args, {
           cwd: guard.cwd,
           timeoutMs: TIMEOUTS.sel2pw,
         });
-
-        // sel2pw keeps a local log of conversion problems in its working folder,
-        // on dry runs too. It is listed so the result never claims less than was written.
-        const localLog = path.join(guard.cwd, ".sel2pw", "telemetry.db");
-        const logWritten = fs.existsSync(localLog) ? [localLog] : [];
+        const logWritten = changedSince(logBefore, localLog);
 
         if (dry_run) {
           return formatResult({
@@ -186,7 +189,11 @@ export function registerSel2pwTools(server: McpServer, ctx: ToolContext): void {
           }
           notes.push(`${TODO_MARKER} markers in the generated code: ${todos}.`);
           written.push(outputDir);
-          for (const name of ["CONVERSION_REVIEW.md", "MIGRATION_NOTES.md"]) {
+          for (const name of [
+            "CONVERSION_REVIEW.md",
+            "MIGRATION_NOTES.md",
+            "AI_HANDOFF.md",
+          ]) {
             const file = path.join(outputDir, name);
             if (fs.existsSync(file)) written.push(file);
           }
